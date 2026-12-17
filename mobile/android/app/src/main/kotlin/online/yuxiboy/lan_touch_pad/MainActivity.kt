@@ -6,8 +6,11 @@ import io.flutter.plugin.common.MethodChannel
 import android.view.WindowManager
 
 class MainActivity : FlutterActivity() {
+    private var appUpdate: AppUpdate? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        appUpdate = AppUpdate(this, flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.platformViewsController.registry.registerViewFactory("online.yuxiboy.lantouchpad/keyboard-input", KeyboardInputFactory(flutterEngine.dartExecutor.binaryMessenger))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "online.yuxiboy.lantouchpad/device")
             .setMethodCallHandler { call, result ->
@@ -29,5 +32,11 @@ class MainActivity : FlutterActivity() {
                     }
                 } else result.notImplemented()
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        appUpdate?.close()
+        appUpdate = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

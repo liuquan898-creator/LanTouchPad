@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'app_update.dart';
 import 'keyboard_input.dart';
 
 const discoveryPort = 45831, controlPort = 45832;
@@ -258,6 +259,7 @@ class _DevicePageState extends State<DevicePage> {
               ],
             ),
           ),
+          if (Platform.isAndroid) const AppUpdatePanel(),
           if (error != null)
             Padding(
               padding: const EdgeInsets.all(24),

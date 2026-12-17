@@ -47,14 +47,16 @@ android {
     }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
             if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
-                check(signingFile.exists()) { "Run scripts/build-android.ps1 to create the local release signing key." }
+                check(signingFile.exists()) { "Restore the original release signing key and key.properties before building." }
             }
             signingConfig = signingConfigs.getByName("release")
         }
     }
+}
+
+dependencies {
+    implementation("androidx.core:core:1.13.1")
 }
 
 flutter {

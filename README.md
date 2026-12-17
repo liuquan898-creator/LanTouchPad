@@ -40,7 +40,7 @@ Android 手机通过局域网控制 Windows 鼠标，并向电脑当前聚焦的
 # 首次生成或更新图标
 ./scripts/generate-assets.ps1
 
-# Android：首次自动生成专用发布密钥
+# Android：使用现有发布密钥生成 APK 与更新清单
 ./scripts/build-android.ps1 -Flutter 'C:\path\to\flutter.bat'
 
 # Windows：包含运行时的独立程序和安装包
@@ -69,6 +69,10 @@ Start-Process 'tests\DesktopSmoke\bin\Release\net8.0-windows\DesktopSmoke.exe' -
 输出文件在 `dist/`，不提交二进制产物。**请单独备份 `mobile/android/app/lantouchpad-release.jks` 和 `mobile/android/key.properties`**，后续 APK 更新必须使用同一密钥。这两个文件均已加入 Git 忽略，不能提交或公开。
 
 Windows 服务架构、验证和排查见 [docs/windows-service.md](docs/windows-service.md)。
+
+## Android 自动更新
+
+支持自动检查新版、手动下载和 Android 系统确认安装。发布顺序与服务器配置见 [Android 发布与更新](docs/android-updates.md)。
 
 ## 协议
 
