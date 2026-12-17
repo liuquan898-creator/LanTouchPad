@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -259,7 +260,7 @@ class _DevicePageState extends State<DevicePage> {
               ],
             ),
           ),
-          if (Platform.isAndroid) const AppUpdatePanel(),
+          if (Platform.isAndroid && kReleaseMode) const AppUpdatePanel(),
           if (error != null)
             Padding(
               padding: const EdgeInsets.all(24),

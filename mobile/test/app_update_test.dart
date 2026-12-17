@@ -40,6 +40,7 @@ void main() {
   final release = AppRelease('1.0.10', 11, sha.toLowerCase());
   final valid = {
     'schemaVersion': 1,
+    'applicationId': sideBySideApplicationId,
     'versionName': '1.0.10',
     'versionCode': 11,
     'sha256': sha,
@@ -58,6 +59,8 @@ void main() {
   test('rejects invalid schema, paths, version codes and hashes', () {
     for (final overrides in [
       {'schemaVersion': 2},
+      {'applicationId': 'online.yuxiboy.lan_touch_pad'},
+      {'applicationId': 'online.yuxiboy.lantouchpad.next.preview'},
       {'versionName': '../../other'},
       {'versionName': '1.2.3\n'},
       {'versionCode': '11'},

@@ -7,6 +7,7 @@ dist/
 *.keystore
 *.jks
 key.properties
+key-next.properties
 local.properties
 *.log
 .DS_Store

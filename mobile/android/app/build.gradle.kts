@@ -8,7 +8,7 @@ plugins {
 }
 
 val signingProperties = Properties()
-val signingFile = rootProject.file("key.properties")
+val signingFile = rootProject.file("key-next.properties")
 if (signingFile.exists()) signingFile.inputStream().use { signingProperties.load(it) }
 
 android {
@@ -25,8 +25,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "online.yuxiboy.lan_touch_pad"
+        // Leave the Kotlin namespace unchanged. A distinct app ID permits side-by-side installation.
+        applicationId = "online.yuxiboy.lantouchpad.next"
+        manifestPlaceholders["lanTouchPadLabel"] = "LanTouchPad 新版"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 23
@@ -46,9 +47,13 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".preview"
+            manifestPlaceholders["lanTouchPadLabel"] = "LanTouchPad 预览"
+        }
         release {
             if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
-                check(signingFile.exists()) { "Restore the original release signing key and key.properties before building." }
+                check(signingFile.exists()) { "Restore the new app signing key and key-next.properties. Initialize it only for the first new-app release." }
             }
             signingConfig = signingConfigs.getByName("release")
         }

@@ -93,14 +93,15 @@ internal class AppUpdate(private val activity: Activity, messenger: BinaryMessen
 
     @Suppress("DEPRECATION")
     private fun download(name: String, code: Long, sha: String): File {
+        require(activity.packageName == "online.yuxiboy.lantouchpad.next")
         val current = installed()
         require(code > version(current))
         val directory = File(activity.cacheDir, "lan-touch-pad-updates")
         check(directory.isDirectory || directory.mkdirs())
-        val apk = File(directory, "LanTouchPad-$name.apk")
+        val apk = File(directory, "LanTouchPad-New-$name.apk")
         val temporary = File.createTempFile("download-", ".apk", directory)
         try {
-            val connection = URL("https://yuxiboy.online/downloads/lantouchpad/${apk.name}")
+            val connection = URL("https://yuxiboy.online/downloads/lantouchpad/next/${apk.name}")
                 .openConnection() as HttpsURLConnection
             val digest = MessageDigest.getInstance("SHA-256")
             try {

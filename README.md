@@ -40,7 +40,7 @@ Android 手机通过局域网控制 Windows 鼠标，并向电脑当前聚焦的
 # 首次生成或更新图标
 ./scripts/generate-assets.ps1
 
-# Android：使用现有发布密钥生成 APK 与更新清单
+# Android：使用新版发布密钥生成 APK 与新版更新清单
 ./scripts/build-android.ps1 -Flutter 'C:\path\to\flutter.bat'
 
 # Windows：包含运行时的独立程序和安装包
@@ -66,13 +66,13 @@ Start-Process 'tests\DesktopSmoke\bin\Release\net8.0-windows\DesktopSmoke.exe' -
 
 真实输入测试前请先断开手机连接。测试会新建独立窗口，点击窗口内的输入区使其获得焦点后，验证中文、表情、多行、管理员模态窗口的鼠标与键盘输入、拖选复制和断线释放，结果位于测试输出目录的 `smoke-report.txt`。测试期间不要操作鼠标键盘。测试不连接真实手机；跨 Wi-Fi 的设备发现仍需真机验收。
 
-输出文件在 `dist/`，不提交二进制产物。**请单独备份 `mobile/android/app/lantouchpad-release.jks` 和 `mobile/android/key.properties`**，后续 APK 更新必须使用同一密钥。这两个文件均已加入 Git 忽略，不能提交或公开。
+输出文件在 `dist/`，不提交二进制产物。**新版请加密备份 `mobile/android/app/lantouchpad-next-release.jks` 和 `mobile/android/key-next.properties`**，后续 APK 更新必须使用同一密钥。这两个文件均已加入 Git 忽略，不能提交或公开。
 
 Windows 服务架构、验证和排查见 [docs/windows-service.md](docs/windows-service.md)。
 
 ## Android 自动更新
 
-支持自动检查新版、手动下载和 Android 系统确认安装。发布顺序与服务器配置见 [Android 发布与更新](docs/android-updates.md)。
+Android 新版使用独立包名，可以和旧版同时安装；Windows 接收端无需修改。预览包、签名备份和服务器发布流程见 [Android 并装与更新](docs/android-updates.md)。
 
 ## 协议
 

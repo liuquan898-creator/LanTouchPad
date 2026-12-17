@@ -1,13 +1,24 @@
-# Android 发布与更新
+# LanTouchPad 新版：并装与发布
 
-Android 1.0.8 起，启动时自动检查更新；设备列表页也可以手动检查。只提示高于已安装 **versionCode** 的版本。用户点击下载后应用检查 APK 的 SHA-256、包名、版本和发布签名；点击安装后由 Android 确认。Android 8+ 首次需要在系统设置中允许 LanTouchPad 安装应用，回到应用后再点安装。老版本需要从下载页手动安装一次支持自动更新的版本，Windows 接收端无需更新。
+| 安装类型 | Android 包名 | 桌面显示 | 更新 |
+| --- | --- | --- | --- |
+| 已发布旧版 | `online.yuxiboy.lan_touch_pad` | LanTouchPad | 不改动 |
+| 新版正式包 | `online.yuxiboy.lantouchpad.next` | LanTouchPad 新版 | 独立更新通道 |
+| 新版预览包 | `online.yuxiboy.lantouchpad.next.preview` | LanTouchPad 预览 | 不使用正式更新通道 |
 
-## 发布顺序
+旧版可保留并正常使用。手机端的设置不会自动迁移；按旧版相同方式重新扫描或填写电脑 IPv4 地址即可。Windows 接收程序和局域网协议不需要变更。同一个 Windows 接收端仍然每次只接受一个连接，切换手机端版本前先退出当前远控连接。
 
-1. 使用此前发布 APK 的原始签名密钥，在本机恢复 `mobile/android/key.properties` 和密钥文件。不上传或共享密钥。每次发布都递增 `mobile/pubspec.yaml` 中的 `versionName` 和 `versionCode`；不复用已发布的 APK 文件名。
-2. 运行 `scripts/build-android.ps1`，它会在 `dist/` 生成 `LanTouchPad-<版本>.apk` 和 `update.json`。不要在 APK 构建或校验失败后发布旧清单。
-3. 先将 APK 上传至现有 HTTPS 下载源 `https://yuxiboy.online/downloads/lantouchpad/LanTouchPad-<版本>.apk`。香港或广州服务器均可作为源，但对客户端维持同一域名和路径。验证公网返回 200 和正确的 SHA-256；客户端不会跟随重定向。
-4. APK 可用后，原子替换 `https://yuxiboy.online/lantouchpad/update.json`，该 URL 应返回 JSON、`Cache-Control: no-cache`，不要套用 APK 的长期缓存。正式包首次上线时，同步将下载页的 Android 链接切换到此包，让旧用户可先手动升级一次。
-5. 用较早的自动更新版实测：发现新版、暂缓、下载、校验、权限设置返回及确认安装。再测试断网和移除清单：检查失败不得阻断触控板。版本回滚不能向手机推送更低的 versionCode；应先撤掉错误清单，修复后发布更高版本。
+预览：`cd mobile` 后运行 `flutter build apk --debug`，从 `build/app/outputs/flutter-apk/app-debug.apk` 取包。预览包使用调试签名，**不要上传到正式下载站，也不要把调试密钥当发布密钥**。正式包可另外安装，无需覆盖预览包。
 
-清单为 UTF-8 JSON，仅包含 `schemaVersion`（固定为 1）、`versionName`（例如 `1.0.8`）、整数 `versionCode`、64 位十六进制 `sha256`。APK 文件名由版本名拼出，不接受清单指定的任意下载 URL。
+## 首次正式发布
+
+1. 在持久且由你控制的电脑上，用 PowerShell 7 运行 `scripts/build-android.ps1 -Flutter <flutter.bat 路径> -InitializeSigningKey`。这只为从未正式发布的新包生成新密钥。`mobile/android/key-next.properties` 和 `mobile/android/app/lantouchpad-next-release.jks` 都不要提交；正式包第一次发给用户之前，将两者分别做加密备份并核对能恢复。后续发布**不要再加** `-InitializeSigningKey`，缺少密钥时先恢复备份。
+2. 在至少一台安装旧版的 Android 手机上安装新包，确认两个图标都在、旧版不受影响、新版可以连接 Windows。保留原有旧版安装包及下载链接。
+3. 先将 `dist/LanTouchPad-New-<版本>.apk` 上传到 `https://yuxiboy.online/downloads/lantouchpad/next/LanTouchPad-New-<版本>.apk`，确认 200 响应和正确的 SHA-256。再在下载页新增独立的「LanTouchPad 新版」链接，不替换旧版文件。
+4. APK 可下载后，原子替换 `https://yuxiboy.online/lantouchpad/update-next.json`，内容来自 `dist/update-next.json`，设置 `Content-Type: application/json` 和 `Cache-Control: no-cache`。可选择香港或广州作为源站，但保持现有域名与路径，客户端不跟随重定向。
+
+## 以后发布
+
+递增 `mobile/pubspec.yaml` 中的版本名和 `versionCode`，不复用已发布文件名。用同一个新签名构建，先上传 APK，再上传更新清单。清单含 `schemaVersion`（1）、`applicationId`（必须是新正式包名）、`versionName`、整数 `versionCode` 和 64 位十六进制 `sha256`。旧包的清单和 APK 不应放到新通道。更新发现后由用户决定要不要下载，最终安装由 Android 确认。
+
+发布后用更低版本的新版实测检查更新、下载、校验和安装。Android 8+ 首次需允许 LanTouchPad 新版安装应用。断网或清单不可用不应影响触控板。若发布有误，撤掉清单并用更高版本修复，不向客户端推送较低的版本。

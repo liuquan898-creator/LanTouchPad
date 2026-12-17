@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+const sideBySideApplicationId = 'online.yuxiboy.lantouchpad.next';
+
 class AppRelease {
   const AppRelease(this.versionName, this.versionCode, this.sha256);
 
@@ -12,7 +14,9 @@ class AppRelease {
   final String sha256;
 
   static AppRelease fromJson(Object? data) {
-    if (data is! Map<String, dynamic> || data['schemaVersion'] != 1) {
+    if (data is! Map<String, dynamic> ||
+        data['schemaVersion'] != 1 ||
+        data['applicationId'] != sideBySideApplicationId) {
       throw const FormatException('Invalid release manifest');
     }
     final name = data['versionName'];
@@ -37,7 +41,7 @@ class AndroidAppUpdate {
   static const _channel = MethodChannel('online.yuxiboy.lantouchpad/update');
   static final _manifest = Uri.https(
     'yuxiboy.online',
-    '/lantouchpad/update.json',
+    '/lantouchpad/update-next.json',
   );
 
   Future<AppRelease?> check() async {
