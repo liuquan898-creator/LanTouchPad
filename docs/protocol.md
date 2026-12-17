@@ -23,6 +23,8 @@ Each WebSocket text message is one JSON object:
 | `text` | `text`: string, `id`: string | At most 4000 UTF-16 code units; inject Unicode into the focused application |
 | `ping` | none | Receive `{"type":"pong"}` |
 
+Line breaks in a `text` payload (LF, CRLF, or CR) are sent as Shift+Enter, separately from the explicit `key: enter` command. Line breaks require a target editor that supports this shortcut.
+
 Successful text injection receives `{"type":"textAck","id":"..."}`. This confirms Windows accepted the input, not that the target application stored it. Validation or input errors receive `{"type":"error","message":"..."}`. Text is never automatically retried after an ambiguous failure.
 
 Send an application `ping` every 2 seconds. Incomplete or silent sessions time out after 10 seconds and release all held buttons. Abrupt disconnect also releases buttons. Maximum message size is 65535 bytes; messages above 500 per second close the session.

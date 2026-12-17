@@ -36,7 +36,7 @@ internal static class Program
             localServer.StartAsync().GetAwaiter().GetResult();
         }
         using var form = new Form { Text = "LanTouchPad input verification - click here to start", Width = 600, Height = 320, StartPosition = FormStartPosition.CenterScreen, TopMost = true };
-        var textbox = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Microsoft YaHei UI", 16) };
+        var textbox = new TextBox { Multiline = true, AcceptsReturn = true, Dock = DockStyle.Fill, Font = new Font("Microsoft YaHei UI", 16) };
         form.Controls.Add(textbox);
         form.Shown += async (_, _) =>
         {
@@ -117,8 +117,27 @@ internal static class Program
         Check(textbox.Text == "中文 Hello", "Unicode text reached Windows textbox");
         await Send(socket, new { type = "key", key = "backspace" });
         await Task.Delay(150); Check(textbox.Text == "中文 Hell", "Backspace reached focused textbox");
-        await Send(socket, new { type = "text", text = "\n第二行 😀", id = "2" }); await Receive(socket);
-        await Task.Delay(150); Check(textbox.Text.Replace("\r", "") == "中文 Hell\n第二行 😀", "multiline and surrogate-pair Unicode input");
+        int submits = 0;
+        // Model chat editors where plain Enter submits, but Shift+Enter inserts a line break.
+        KeyEventHandler submitOnEnter = (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            if (e.Shift) textbox.SelectedText = "\r\n";
+            else submits++;
+        };
+        textbox.KeyDown += submitOnEnter;
+        await Send(socket, new { type = "text", text = "\n第二行 😀\r\n\r第三行", id = "2" });
+        var multilineReply = await Receive(socket);
+        Check(multilineReply.GetProperty("type").GetString() == "textAck" &&
+            multilineReply.GetProperty("id").GetString() == "2", "multiline text acknowledged");
+        const string expected = "中文 Hell\n第二行 😀\n\n第三行";
+        await WaitFor(() => textbox.Text.Replace("\r", "") == expected || submits != 0);
+        Check(submits == 0 && textbox.Text.Replace("\r", "") == expected, "multiline text does not submit or drop following lines");
+        await Send(socket, new { type = "key", key = "enter" });
+        await WaitFor(() => submits != 0);
+        Check(submits == 1 && textbox.Text.Replace("\r", "") == expected, "explicit Enter still submits once");
+        textbox.KeyDown -= submitOnEnter;
 
         using (var modal = new Form { Text = "Modal input verification", Width = 420, Height = 200, StartPosition = FormStartPosition.CenterParent, TopMost = true })
         {

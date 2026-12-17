@@ -169,9 +169,20 @@ internal sealed class NativeInput
     public void Text(string text)
     {
         var values = new List<Input>();
-        foreach (char ch in text.Replace("\r\n", "\n").Replace('\r', '\n'))
+        string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        const ushort shift = 0x10, enter = 0x0D, tab = 0x09;
+        bool shiftHeld = normalized.Contains('\n') && (GetAsyncKeyState(shift) & 0x8000) != 0;
+        foreach (char ch in normalized)
         {
-            if (ch is '\n' or '\t') { ushort vk = ch == '\n' ? (ushort)13 : (ushort)9; values.Add(Key(vk, 0, 0)); values.Add(Key(vk, 0, 2)); }
+            if (ch == '\n')
+            {
+                // A newline in the payload must not submit an Enter-to-send editor.
+                if (!shiftHeld) values.Add(Key(shift, 0, 0));
+                values.Add(Key(enter, 0, 0));
+                values.Add(Key(enter, 0, 2));
+                if (!shiftHeld) values.Add(Key(shift, 0, 2));
+            }
+            else if (ch == '\t') { values.Add(Key(tab, 0, 0)); values.Add(Key(tab, 0, 2)); }
             else { values.Add(Key(0, ch, 4)); values.Add(Key(0, ch, 6)); }
         }
         if (values.Count > 0) Send(values.ToArray());
