@@ -1,0 +1,63 @@
+name: LanTouchPad release checks
+
+on:
+  push:
+    branches: [main, release/lan-touchpad-stable-prep]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile receiver and desktop test
+        shell: pwsh
+        run: |
+          dotnet build pc/LanTouchPad.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build tests/DesktopSmoke -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows integration test
+        shell: pwsh
+        run: |
+          $name = "LanTouchPad-Windows-Smoke-$($env:GITHUB_SHA.Substring(0, 12))"
+          $output = Join-Path $env:RUNNER_TEMP $name
+          dotnet publish tests/DesktopSmoke/DesktopSmoke.csproj -c Release -r win-x64 --self-contained -o $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @(
+            "Source commit: $env:GITHUB_SHA"
+            'Run DesktopSmoke.exe --isolated on an idle Windows desktop and focus its test window.'
+            'This test does not replace the installed LanTouchPad receiver.'
+          ) | Set-Content (Join-Path $output 'README.txt')
+          "LTP_SMOKE_DIR=$output" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: LanTouchPad-Windows-Smoke
+          path: ${{ env.LTP_SMOKE_DIR }}
+          if-no-files-found: error
+          retention-days: 14
+
+  android-updater:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up pinned Flutter SDK
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.32.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = edada7c56edf4a183c1735310e123c7f923584f1
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Analyze and run widget tests
+        working-directory: mobile
+        run: |
+          flutter analyze
+          flutter test

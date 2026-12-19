@@ -21,4 +21,10 @@
 
 递增 `mobile/pubspec.yaml` 中的版本名和 `versionCode`，不复用已发布文件名。用同一个新签名构建，先上传 APK，再上传更新清单。清单含 `schemaVersion`（1）、`applicationId`（必须是新正式包名）、`versionName`、整数 `versionCode` 和 64 位十六进制 `sha256`。旧包的清单和 APK 不应放到新通道。更新发现后由用户决定要不要下载，最终安装由 Android 确认。
 
-发布后用更低版本的新版实测检查更新、下载、校验和安装。Android 8+ 首次需允许 LanTouchPad 新版安装应用。断网或清单不可用不应影响触控板。若发布有误，撤掉清单并用更高版本修复，不向客户端推送较低的版本。
+发布后用更低版本的新版实测检查更新、下载、校验和安装。Android 8+ 首次需允许 LanTouchPad 新版安装应用。断网或清单不可用不应影响触控板。若发布有误，原子替换清单为以下“撤回”内容（HTTP 200，保持不缓存），随后用更高版本修复，不向客户端推送较低的版本：
+
+```json
+{"schemaVersion":1,"applicationId":"online.yuxiboy.lantouchpad.next","releaseAvailable":false}
+```
+
+每次点击安装时，客户端都重新确认清单仍提供同一版本号、版本代码和 SHA-256。撤回或替换会让旧下载失去安装入口；网络故障会暂缓安装，不影响触控板，也不会删除用户已安装的版本。已经交给系统安装器或下载到 App 外的副本无法通过清单收回。

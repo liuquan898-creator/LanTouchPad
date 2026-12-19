@@ -8,7 +8,7 @@ class FakeUpdate extends AndroidAppUpdate {
   FakeUpdate({AppRelease? release, this.failCheck = false}) : latest = release;
 
   AppRelease? latest;
-  final bool failCheck;
+  bool failCheck;
   int checks = 0;
   int installs = 0;
   bool permitInstall = false;
@@ -122,6 +122,78 @@ void main() {
     await tester.pumpAndSettle();
     expect(fake.installs, 2);
     expect(find.text('请在 Android 安装界面确认'), findsOneWidget);
+  });
+
+  test('withdrawn catalog is distinct from malformed update data', () {
+    final withdrawn = <String, dynamic>{
+      'schemaVersion': 1,
+      'applicationId': sideBySideApplicationId,
+      'releaseAvailable': false,
+    };
+    expect(AppRelease.readCatalog(withdrawn), isNull);
+    expect(
+      () => AppRelease.readCatalog({...withdrawn, 'versionCode': 12}),
+      throwsFormatException,
+    );
+    expect(
+      () => AppRelease.readCatalog({...withdrawn, 'applicationId': 'wrong'}),
+      throwsFormatException,
+    );
+  });
+
+  Future<FakeUpdate> downloaded(WidgetTester tester) async {
+    final fake = FakeUpdate(release: release);
+    await mount(tester, fake);
+    await tester.tap(find.text('下载'));
+    fake.downloadResult.complete();
+    await tester.pumpAndSettle();
+    return fake;
+  }
+
+  testWidgets('withdrawal clears a downloaded offer without opening Android', (
+    tester,
+  ) async {
+    final fake = await downloaded(tester);
+    fake.latest = null;
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(fake.installs, 0);
+    expect(find.text('安装'), findsNothing);
+    expect(find.text('原更新已不可用'), findsOneWidget);
+  });
+
+  testWidgets('changed hash after permission settings forces a new download', (
+    tester,
+  ) async {
+    final fake = await downloaded(tester);
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(fake.installs, 1);
+    fake.latest = AppRelease(
+      release.versionName,
+      release.versionCode,
+      'c' * 64,
+    );
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(fake.installs, 1);
+    expect(find.text('下载'), findsOneWidget);
+  });
+
+  testWidgets('outage defers a downloaded update without losing retry', (
+    tester,
+  ) async {
+    final fake = await downloaded(tester);
+    fake.failCheck = true;
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(fake.installs, 0);
+    expect(find.text('暂时无法确认更新，请联网后重试'), findsOneWidget);
+    fake.failCheck = false;
+    fake.permitInstall = true;
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(fake.installs, 1);
   });
 
   testWidgets('silent offline startup, useful error on manual check', (

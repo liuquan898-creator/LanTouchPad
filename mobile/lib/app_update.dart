@@ -13,6 +13,26 @@ class AppRelease {
   final int versionCode;
   final String sha256;
 
+  bool matches(AppRelease? other) =>
+      other?.versionName == versionName &&
+      other?.versionCode == versionCode &&
+      other?.sha256 == sha256;
+
+  static AppRelease? readCatalog(Object? data) {
+    if (data is Map<String, dynamic> &&
+        data['schemaVersion'] == 1 &&
+        data['applicationId'] == sideBySideApplicationId &&
+        data['releaseAvailable'] == false) {
+      if (data.containsKey('versionName') ||
+          data.containsKey('versionCode') ||
+          data.containsKey('sha256')) {
+        throw const FormatException('Conflicting release catalog');
+      }
+      return null;
+    }
+    return fromJson(data);
+  }
+
   static AppRelease fromJson(Object? data) {
     if (data is! Map<String, dynamic> ||
         data['schemaVersion'] != 1 ||
@@ -64,8 +84,10 @@ class AndroidAppUpdate {
           }
           bytes.addAll(chunk);
         }
-        final release = AppRelease.fromJson(jsonDecode(utf8.decode(bytes)));
-        return release.versionCode > installed ? release : null;
+        final release = AppRelease.readCatalog(jsonDecode(utf8.decode(bytes)));
+        return release != null && release.versionCode > installed
+            ? release
+            : null;
       })().timeout(const Duration(seconds: 12));
     } finally {
       client.close(force: true);
@@ -115,8 +137,7 @@ class _AppUpdatePanelState extends State<AppUpdatePanel> {
       final release = await widget.service.check();
       if (!mounted) return;
       setState(() {
-        if (release?.sha256 != _release?.sha256 ||
-            release?.versionCode != _release?.versionCode) {
+        if (release?.matches(_release) != true) {
           _downloaded = false;
         }
         _release = release;
@@ -155,9 +176,28 @@ class _AppUpdatePanelState extends State<AppUpdatePanel> {
   }
 
   Future<void> _install() async {
-    if (_busy) return;
+    final preparedRelease = _release;
+    if (_busy || !_downloaded || preparedRelease == null) return;
     setState(() => _busy = true);
     try {
+      final AppRelease? current;
+      try {
+        current = await widget.service.check();
+      } catch (_) {
+        if (mounted) {
+          setState(() => _message = '暂时无法确认更新，请联网后重试');
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (!preparedRelease.matches(current)) {
+        setState(() {
+          _release = current;
+          _downloaded = false;
+          _message = '原更新已不可用';
+        });
+        return;
+      }
       final opened = await widget.service.install();
       if (mounted) {
         setState(() {
