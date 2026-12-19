@@ -79,7 +79,7 @@ void main() {
       await tapAt(tester, Offset(x, 100));
       await tester.pump(const Duration(milliseconds: 80));
       final finger = await downAt(tester, Offset(x, 100));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 1200));
       await finger.up(timeStamp: timestamp(tester));
     }
     expect(remote.messages, isEmpty);
@@ -287,18 +287,132 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     remote.dispose();
   });
+  testWidgets(
+    'stationary hold clicks right once before lift, ignoring jitter',
+    (tester) async {
+      final remote = await mount(tester);
+      final finger = await downAt(tester, const Offset(100, 100));
+      for (final dx in [3.0, -4.0, 5.0, -3.0, 2.0]) {
+        await finger.moveTo(Offset(100 + dx, 100));
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(remote.messages, isEmpty);
+      expect(find.text('移动拖选 · 不动右键'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(remote.messages, [
+        {'type': 'click', 'button': 'right'},
+      ]);
+      expect(find.text('已点击右键'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await finger.moveBy(const Offset(50, 30));
+      await finger.up(timeStamp: timestamp(tester));
+      await tester.pump();
+      expect(remote.messages, [
+        {'type': 'click', 'button': 'right'},
+      ]);
+      expect(find.text('已点击右键'), findsNothing);
+      await tapAt(tester, const Offset(100, 100));
+      expect(remote.messages.last, {'type': 'click', 'button': 'left'});
+      await tester.pumpWidget(const SizedBox());
+      remote.dispose();
+    },
+  );
+
+  testWidgets('release after haptic right-clicks once, cancellation does not', (
+    tester,
+  ) async {
+    final remote = await mount(tester);
+    final canceled = await downAt(tester, const Offset(100, 100));
+    await tester.pump(const Duration(milliseconds: 600));
+    await canceled.cancel();
+    await tester.pump(const Duration(seconds: 1));
+    expect(remote.messages, isEmpty);
+    final finger = await downAt(tester, const Offset(100, 100));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(remote.messages, isEmpty);
+    await finger.up(timeStamp: timestamp(tester));
+    await tester.pump(const Duration(seconds: 1));
+    expect(remote.messages, [
+      {'type': 'click', 'button': 'right'},
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    remote.dispose();
+  });
+
+  testWidgets(
+    'a held drag includes the first movement and copies only on release',
+    (tester) async {
+      final remote = await mount(tester);
+      final finger = await downAt(tester, const Offset(100, 100));
+      await tester.pump(const Duration(milliseconds: 500));
+      await finger.moveBy(const Offset(3, 2));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(remote.messages, isEmpty);
+      await finger.moveBy(const Offset(7, 3));
+      await tester.pump(const Duration(seconds: 2));
+      expect(remote.messages, [
+        {'type': 'button', 'button': 'left', 'down': true},
+        {'type': 'move', 'dx': 20.0, 'dy': 10.0},
+      ]);
+      await finger.moveBy(const Offset(8, 10));
+      await finger.up(timeStamp: timestamp(tester));
+      expect(remote.messages.skip(2), [
+        {'type': 'move', 'dx': 16.0, 'dy': 20.0},
+        {'type': 'button', 'button': 'left', 'down': false, 'copy': true},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+      remote.dispose();
+    },
+  );
+
+  testWidgets(
+    'scrolling, pointer motion and disconnect disarm stationary clicks',
+    (tester) async {
+      final remote = await mount(tester);
+      final pointer = await downAt(tester, const Offset(100, 100));
+      await pointer.moveBy(const Offset(20, 10));
+      await tester.pump(const Duration(seconds: 2));
+      await pointer.up(timeStamp: timestamp(tester));
+      expect(remote.messages.single, {'type': 'move', 'dx': 40.0, 'dy': 20.0});
+      remote.messages.clear();
+      final one = await downAt(tester, const Offset(100, 100));
+      await tester.pump(const Duration(milliseconds: 600));
+      final two = await downAt(tester, const Offset(150, 100));
+      await two.moveBy(const Offset(0, 20));
+      await tester.pump(const Duration(seconds: 1));
+      await one.up(timeStamp: timestamp(tester));
+      await two.up(timeStamp: timestamp(tester));
+      expect(remote.messages.single['type'], 'scroll');
+      remote.messages.clear();
+      final interrupted = await downAt(tester, const Offset(100, 100));
+      await tester.pump(const Duration(milliseconds: 600));
+      remote.connected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: TouchSurface(remote: remote, sensitivity: 2)),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await interrupted.up(timeStamp: timestamp(tester));
+      expect(remote.messages, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      remote.dispose();
+    },
+  );
+
   testWidgets('long press drags and cancellation releases the button', (
     tester,
   ) async {
     final remote = await mount(tester);
     final finger = await tester.startGesture(const Offset(100, 100));
     await tester.pump(const Duration(milliseconds: 500));
+    expect(remote.messages, isEmpty);
+    await finger.moveBy(const Offset(50, 20));
     expect(remote.messages.single, {
       'type': 'button',
       'button': 'left',
       'down': true,
     });
-    await finger.moveBy(const Offset(50, 20));
     await tester.pump(const Duration(milliseconds: 20));
     await finger.cancel();
     expect(remote.messages.last, {

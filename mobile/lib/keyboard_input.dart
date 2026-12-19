@@ -74,28 +74,38 @@ class _KeyboardInputState extends State<KeyboardInput> {
       return TextField(
         controller: widget.controller,
         autofocus: true,
-        decoration: const InputDecoration(hintText: '输入文字'),
+        expands: true,
+        minLines: null,
+        maxLines: null,
+        textAlignVertical: TextAlignVertical.top,
+        style: const TextStyle(fontSize: 18, height: 1.45),
+        decoration: const InputDecoration(
+          hintText: '输入文字',
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: EdgeInsets.all(16),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(16)),
+          ),
+        ),
         textInputAction: TextInputAction.send,
         onEditingComplete: () {},
         onSubmitted: (_) => widget.onSend(),
       );
     }
-    return SizedBox(
-      height: 64,
-      child: AndroidView(
-        viewType: 'online.yuxiboy.lantouchpad/keyboard-input',
-        creationParams: {
-          'text': widget.controller.text,
-          'connected': widget.canSend,
-        },
-        creationParamsCodec: const StandardMessageCodec(),
-        onPlatformViewCreated: (id) {
-          view = MethodChannel('online.yuxiboy.lantouchpad/keyboard-input/$id');
-          view!.invokeMethod<void>('setText', widget.controller.text);
-          view!.invokeMethod<void>('setConnected', widget.canSend);
-          view!.invokeMethod<void>('showKeyboard');
-        },
-      ),
+    return AndroidView(
+      viewType: 'online.yuxiboy.lantouchpad/keyboard-input',
+      creationParams: {
+        'text': widget.controller.text,
+        'connected': widget.canSend,
+      },
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: (id) {
+        view = MethodChannel('online.yuxiboy.lantouchpad/keyboard-input/$id');
+        view!.invokeMethod<void>('setText', widget.controller.text);
+        view!.invokeMethod<void>('setConnected', widget.canSend);
+        view!.invokeMethod<void>('showKeyboard');
+      },
     );
   }
 }

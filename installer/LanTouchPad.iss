@@ -1,4 +1,4 @@
-#define AppVersion "1.0.4"
+#define AppVersion "1.0.5"
 [Setup]
 AppId={{09E9BBBD-567E-4C31-9BE3-434511A6842A}
 AppName=LanTouchPad
@@ -32,16 +32,20 @@ Source: "..\dist\windows-{#AppVersion}\*"; DestDir: "{app}"; Excludes: "*.pdb"; 
 
 [Icons]
 Name: "{group}\LanTouchPad"; Filename: "{app}\LanTouchPad.exe"
+Name: "{group}\LanTouchPad 文件传输"; Filename: "{app}\LanTouchPad.Transfer.exe"
 Name: "{autodesktop}\LanTouchPad"; Filename: "{app}\LanTouchPad.exe"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LanTouchPad"; Flags: deletevalue uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LanTouchPad.Transfer"; ValueData: """{app}\LanTouchPad.Transfer.exe"" --background"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LanTouchPad.Transfer"; Tasks: not autostart; Flags: deletevalue
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LanTouchPad Control"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LanTouchPad Discovery"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""LanTouchPad Control"" dir=in action=allow program=""{app}\LanTouchPad.exe"" protocol=TCP localport=45832 remoteip=LocalSubnet profile=any"; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""LanTouchPad Discovery"" dir=in action=allow program=""{app}\LanTouchPad.exe"" protocol=UDP localport=45831 remoteip=LocalSubnet profile=any"; Flags: runhidden waituntilterminated
+Filename: "{app}\LanTouchPad.Transfer.exe"; Parameters: "--background"; Flags: nowait runasoriginaluser
 Filename: "{app}\LanTouchPad.exe"; Description: "Launch LanTouchPad"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

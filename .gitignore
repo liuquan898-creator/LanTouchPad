@@ -6,6 +6,18 @@ dist/
 *.user
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+# Local Windows transfer identity and phone authorization
+identity.bin
+identity.bin.tmp
+phone.sha256
+phone.sha256.tmp
 key.properties
 key-next.properties
 local.properties

@@ -18,6 +18,7 @@ internal sealed class RemoteServer
     private readonly bool allowManagement;
     private CancellationTokenSource? activeController;
     private volatile bool paused;
+    private volatile bool transfer;
     public RemoteServer(int controlPort = Port, int discoveryPort = DiscoveryPort, string listenHost = "0.0.0.0", bool allowManagement = false)
     {
         this.controlPort = controlPort; this.discoveryPort = discoveryPort; this.listenHost = listenHost;
@@ -31,7 +32,7 @@ internal sealed class RemoteServer
     private CancellationTokenSource? cancellation;
     private Task? discoveryTask;
     private readonly SemaphoreSlim controller = new(1, 1);
-    private byte[] Description => JsonSerializer.SerializeToUtf8Bytes(new { app = "LanTouchPad", protocol = 1, name = Environment.MachineName, port = controlPort, version = typeof(Program).Assembly.GetName().Version?.ToString() });
+    private byte[] Description => JsonSerializer.SerializeToUtf8Bytes(new { app = "LanTouchPad", protocol = 1, name = Environment.MachineName, port = controlPort, version = typeof(Program).Assembly.GetName().Version?.ToString(), transfer = 1 });
 
     internal static bool IsLocal(IPAddress? address)
     {
@@ -61,10 +62,10 @@ internal sealed class RemoteServer
             ctx.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
                 ? Results.Json(InputDiagnostics.Capture())
                 : Results.StatusCode(403));
+        next.MapGet("/receiver/state", (HttpContext ctx) => IsLoopback(ctx)
+            ? Results.Json(new { running = !paused, peer = Peer, transfer }) : Results.StatusCode(403));
         if (allowManagement)
         {
-            next.MapGet("/receiver/state", (HttpContext ctx) => IsLoopback(ctx)
-                ? Results.Json(new { running = !paused, peer = Peer }) : Results.StatusCode(403));
             next.MapPost("/receiver/pause", (HttpContext ctx) =>
             {
                 if (!IsLoopback(ctx)) return Results.StatusCode(403);
@@ -152,6 +153,7 @@ internal sealed class RemoteServer
                     switch (type)
                     {
                         case "ping": await Reply(socket, new { type = "pong" }, linked.Token); break;
+                        case "transfer": transfer = root.GetProperty("active").GetBoolean(); break;
                         case "move": input.Move(Number(root, "dx"), Number(root, "dy")); break;
                         case "scroll": input.Scroll(Number(root, "dy")); break;
                         case "click": input.Click(root.GetProperty("button").GetString()!); break;
@@ -178,7 +180,7 @@ internal sealed class RemoteServer
             input.ReleaseAll();
             lock (controller) activeController = null;
             if (socket != null && socket.State != WebSocketState.Closed) socket.Abort();
-            socket?.Dispose(); Peer = null; controller.Release(); StatusChanged?.Invoke();
+            socket?.Dispose(); transfer = false; Peer = null; controller.Release(); StatusChanged?.Invoke();
         }
     }
     private static bool IsLoopback(HttpContext context) => context.Connection.RemoteIpAddress is { } ip &&

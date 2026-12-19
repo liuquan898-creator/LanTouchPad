@@ -68,7 +68,7 @@ internal sealed class MainForm : Form
 
     public MainForm(bool background)
     {
-        Text = "LanTouchPad 1.0.4";
+        Text = "LanTouchPad 1.0.5";
         ClientSize = new Size(560, 390);
         MinimumSize = new Size(560, 430);
         Font = new Font("Microsoft YaHei UI", 10);
@@ -78,7 +78,7 @@ internal sealed class MainForm : Form
         layout.Controls.Add(new Label { Text = "LanTouchPad", Font = new Font(Font.FontFamily, 23, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 0, 18) });
         foreach (var control in new Control[] { status, addresses, peer, startup, toggle })
         { control.Margin = new Padding(0, 0, 0, 15); layout.Controls.Add(control); }
-        layout.Controls.Add(new Label { Text = serviceMode ? "系统服务接收 · 支持登录及锁屏界面\n仅限可信局域网 · 无需配对验证" : "仅限可信局域网 · 无需配对验证\n安装系统服务后支持登录及锁屏界面", AutoSize = true, ForeColor = Color.DimGray });
+        layout.Controls.Add(new Label { Text = "仅限可信局域网 · 触控免配对\n传文件请从开始菜单打开「LanTouchPad 文件传输」", AutoSize = true, ForeColor = Color.DimGray });
         Controls.Add(layout);
         startup.Checked = Startup.Enabled;
         startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch (Exception e) { MessageBox.Show(e.Message, "无法修改开机启动"); } };

@@ -7,11 +7,18 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_update.dart';
+import 'doubao_settings.dart';
 import 'keyboard_input.dart';
+import 'transfer.dart';
 
 const discoveryPort = 45831, controlPort = 45832;
 const platform = MethodChannel('online.yuxiboy.lantouchpad/device');
 const defaultScrollSpeed = 2.0;
+
+Future<bool?> configureDoubao(BuildContext context) => Navigator.push<bool>(
+  context,
+  MaterialPageRoute(builder: (_) => const DoubaoSettings(device: platform)),
+);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +53,49 @@ class PcDevice {
   const PcDevice(this.name, this.ip, this.port);
   final String name, ip;
   final int port;
+
+  bool get isLan {
+    final address = InternetAddress.tryParse(ip);
+    if (address == null || address.type != InternetAddressType.IPv4) {
+      return false;
+    }
+    final bytes = address.rawAddress;
+    return bytes[0] == 10 ||
+        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+        (bytes[0] == 192 && bytes[1] == 168) ||
+        address.isLinkLocal;
+  }
+
+  static Future<PcDevice?> lastConnected() async {
+    try {
+      final saved = await platform.invokeMapMethod<String, String>(
+        'getLastDevice',
+      );
+      final name = saved?['name'] ?? '';
+      final ip = saved?['ip'] ?? '';
+      final device = PcDevice(name, ip, controlPort);
+      if (name.trim().isNotEmpty && device.isLan) return device;
+    } on PlatformException {
+      // Discovery is still available if preferences cannot be read.
+    } on MissingPluginException {
+      // No Android preferences on this platform.
+    }
+    return null;
+  }
+
+  Future<void> remember() async {
+    if (!isLan || port != controlPort) return;
+    try {
+      await platform.invokeMethod<void>('setLastDevice', {
+        'name': name,
+        'ip': ip,
+      });
+    } on PlatformException {
+      // Saving preferences must never break an established connection.
+    } on MissingPluginException {
+      // No Android preferences on this platform.
+    }
+  }
 }
 
 class DevicePage extends StatefulWidget {
@@ -54,21 +104,53 @@ class DevicePage extends StatefulWidget {
   State<DevicePage> createState() => _DevicePageState();
 }
 
-class _DevicePageState extends State<DevicePage> {
+class _DevicePageState extends State<DevicePage> with WidgetsBindingObserver {
   final Map<String, PcDevice> devices = {};
   RawDatagramSocket? socket;
   Timer? scanTimer;
   int generation = 0;
   bool scanning = false;
+  bool restorePending = true;
+  bool wasBackgrounded = false;
   String? error;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     scan();
+    restoreConnection();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      wasBackgrounded = ModalRoute.of(context)?.isCurrent == true;
+      restorePending = false;
+    } else if (state == AppLifecycleState.resumed && wasBackgrounded) {
+      wasBackgrounded = false;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      restorePending = true;
+      scan();
+      restoreConnection();
+    }
+  }
+
+  Future<void> restoreConnection() async {
+    final attempt = generation;
+    final saved = await PcDevice.lastConnected();
+    if (!mounted ||
+        generation != attempt ||
+        !restorePending ||
+        saved == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    open(saved, automatic: true);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     generation++;
     socket?.close();
     scanTimer?.cancel();
@@ -173,6 +255,7 @@ class _DevicePageState extends State<DevicePage> {
   }
 
   Future<void> manual() async {
+    restorePending = false;
     final input = TextEditingController();
     final ip = await showDialog<String>(
       context: context,
@@ -213,11 +296,15 @@ class _DevicePageState extends State<DevicePage> {
     open(PcDevice(address.address, address.address, controlPort));
   }
 
-  Future<void> open(PcDevice device) async {
+  Future<void> open(PcDevice device, {bool automatic = false}) async {
+    restorePending = false;
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(builder: (_) => ControlPage(device: device)),
+      MaterialPageRoute<void>(
+        builder: (_) => ControlPage(device: device, automatic: automatic),
+      ),
     );
+    if (mounted) scan();
   }
 
   @override
@@ -225,6 +312,14 @@ class _DevicePageState extends State<DevicePage> {
     appBar: AppBar(
       title: const Text('LanTouchPad'),
       actions: [
+        IconButton(
+          tooltip: '豆包语音',
+          onPressed: () {
+            restorePending = false;
+            configureDoubao(context);
+          },
+          icon: const Icon(Icons.mic_none),
+        ),
         IconButton(
           tooltip: '连接 IP',
           onPressed: manual,
@@ -340,10 +435,35 @@ class RemoteConnection extends ChangeNotifier {
   Timer? heartbeat, retry;
   DateTime lastPong = DateTime.now();
   bool connected = false, closed = false, suspended = false;
+  bool supportsTransferSignal = false;
   int generation = 0, sequence = 0;
   String status = '正在连接…';
+  String? expectedName;
   void Function(String)? onError;
   final Map<String, Completer<bool>> pending = {};
+
+  bool acceptHello(Map<String, dynamic> data) {
+    final name = data['name'];
+    if (data['app'] != 'LanTouchPad' ||
+        data['protocol'] != 1 ||
+        data['port'] != device.port ||
+        name is! String ||
+        name.trim().isEmpty ||
+        (expectedName != null && name != expectedName)) {
+      return false;
+    }
+    // The IP may have been reassigned. Pin the name returned by the PC,
+    // including when the user originally entered an IP manually.
+    expectedName = name;
+    supportsTransferSignal = data['transfer'] == 1;
+    connected = true;
+    status = '已连接';
+    unawaited(PcDevice(name, device.ip, device.port).remember());
+    platform.invokeMethod<void>('keepAwake', true);
+    notifyListeners();
+    return true;
+  }
+
   Future<void> connect() async {
     if (closed || suspended) return;
     final attempt = ++generation;
@@ -365,11 +485,8 @@ class RemoteConnection extends ChangeNotifier {
           if (closed || attempt != generation) return;
           try {
             final data = jsonDecode(event as String);
-            if (data['app'] == 'LanTouchPad' && data['protocol'] == 1) {
-              connected = true;
-              status = '已连接';
-              platform.invokeMethod<void>('keepAwake', true);
-              notifyListeners();
+            if (!connected) {
+              if (!acceptHello(data as Map<String, dynamic>)) lost(attempt);
             } else if (data['type'] == 'pong') {
               lastPong = DateTime.now();
             } else if (data['type'] == 'textAck') {
@@ -465,17 +582,35 @@ class RemoteConnection extends ChangeNotifier {
 }
 
 class ControlPage extends StatefulWidget {
-  const ControlPage({super.key, required this.device, this.connection});
+  const ControlPage({
+    super.key,
+    required this.device,
+    this.connection,
+    this.automatic = false,
+  });
   final PcDevice device;
   final RemoteConnection? connection;
+  final bool automatic;
   @override
   State<ControlPage> createState() => _ControlPageState();
 }
 
 class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   late final RemoteConnection remote;
+  late final ClipboardSync clipboardSync;
+  bool transferring = false;
+  Timer? restoreTimeout;
   final draft = TextEditingController();
+  static final textActionStyle = FilledButton.styleFrom(
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+  );
   bool keyboard = false, sending = false;
+  String? voiceCaption;
+  bool voiceCanceled = false;
+  bool voiceFinishing = false;
+  bool doubaoEnabled = false;
   final List<({String? text, String? key})> outgoing = [];
   double sensitivity = 1.6;
   double scrollSpeed = defaultScrollSpeed;
@@ -484,11 +619,56 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    platform.setMethodCallHandler((call) async {
+      if (call.method == 'voicePreview' &&
+          mounted &&
+          voiceCaption != null &&
+          !voiceFinishing &&
+          !voiceCanceled) {
+        final words = call.arguments as String;
+        setState(
+          () => voiceCaption = words.isEmpty
+              ? (doubaoEnabled ? '豆包正在听…' : '正在听…')
+              : words,
+        );
+      }
+    });
     remote = (widget.connection ?? RemoteConnection(widget.device))
       ..onError = showError;
+    clipboardSync = ClipboardSync(widget.device.ip, signalTransfer);
+    if (widget.automatic) {
+      remote.expectedName = widget.device.name;
+      restoreTimeout = Timer(const Duration(seconds: 5), () {
+        if (mounted &&
+            !remote.connected &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context);
+        }
+      });
+    }
     remote.addListener(update);
     remote.connect();
     loadScrollSpeed();
+    loadVoiceMode();
+  }
+
+  Future<void> loadVoiceMode() async {
+    try {
+      final enabled = await platform.invokeMethod<bool>('hasDoubaoKey');
+      if (mounted) setState(() => doubaoEnabled = enabled == true);
+    } on PlatformException {
+      // The native engine rechecks the key before recording.
+    } on MissingPluginException {
+      // There is no Android voice engine on other platforms.
+    }
+  }
+
+  Future<void> voiceSettings() async {
+    if (voiceCaption != null) return;
+    hideKeyboard();
+    final enabled = await configureDoubao(context);
+    if (enabled == null || !mounted) return;
+    setState(() => doubaoEnabled = enabled);
   }
 
   Future<void> loadScrollSpeed() async {
@@ -519,7 +699,40 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     }
   }
 
+  void signalTransfer(bool active) {
+    if (remote.connected && remote.supportsTransferSignal) {
+      remote.send({'type': 'transfer', 'active': active});
+    }
+  }
+
+  String get pcName => remote.expectedName ?? widget.device.name;
+
+  Future<void> transfers() async {
+    clipboardSync.stop();
+    transferring = true;
+    signalTransfer(true);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransferPage(pc: pcName, host: widget.device.ip),
+      ),
+    );
+    if (!mounted) return;
+    transferring = false;
+    signalTransfer(false);
+    if (remote.connected) unawaited(clipboardSync.start(pcName));
+  }
+
   void update() {
+    if (!remote.connected) {
+      clipboardSync.stop();
+    } else if (transferring) {
+      signalTransfer(true);
+    } else {
+      unawaited(clipboardSync.start(pcName));
+    }
+    if (remote.connected) restoreTimeout?.cancel();
+    if (!remote.connected) endVoice(true);
     if (mounted) setState(() {});
   }
 
@@ -531,6 +744,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) endVoice(true);
     if (state == AppLifecycleState.paused) {
       remote.suspended = true;
       remote.send({'type': 'release'});
@@ -544,7 +758,11 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    endVoice(true);
+    platform.setMethodCallHandler(null);
+    restoreTimeout?.cancel();
     remote.removeListener(update);
+    clipboardSync.stop();
     remote.dispose();
     draft.dispose();
     super.dispose();
@@ -553,7 +771,21 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   Future<void> sendText({bool submit = false}) async {
     if (!remote.connected || (draft.text.isEmpty && !submit)) return;
     if (draft.text.isNotEmpty) {
-      outgoing.add((text: draft.text, key: null));
+      // The PC accepts 4,000 UTF-16 units per message. Keep long dictations
+      // intact in the editor and only split them when the user sends them.
+      final text = draft.text;
+      for (int start = 0; start < text.length;) {
+        var end = math.min(start + 4000, text.length);
+        if (end < text.length) {
+          final last = text.codeUnitAt(end - 1);
+          if ((last >= 0xd800 && last <= 0xdbff) ||
+              (last == 13 && text.codeUnitAt(end) == 10)) {
+            end--;
+          }
+        }
+        outgoing.add((text: text.substring(start, end), key: null));
+        start = end;
+      }
       draft.clear();
     }
     if (submit) outgoing.add((text: null, key: 'enter'));
@@ -561,28 +793,32 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     setState(() => sending = true);
     while (outgoing.isNotEmpty) {
       final command = outgoing.first;
-      if (command.key != null) {
-        remote.send({'type': 'key', 'key': command.key});
-        outgoing.removeAt(0);
-        continue;
-      }
-      final success = await remote.sendText(command.text!);
+      final success = command.key == null
+          ? await remote.sendText(command.text!)
+          : remote.send({'type': 'key', 'key': command.key});
       if (!mounted) return;
       if (!success) {
         draft.text =
             outgoing.map((command) => command.text ?? '').join() + draft.text;
         outgoing.clear();
         setState(() => sending = false);
-        showError('未收到输入确认，草稿已保留；请检查电脑内容后再发送');
+        showError(
+          command.key == null
+              ? '未收到输入确认，草稿已保留；请检查电脑内容后再发送'
+              : '按键发送失败，请检查电脑上的输入内容',
+        );
         return;
       }
       outgoing.removeAt(0);
     }
     setState(() => sending = false);
+    // The user may already be writing another message while waiting for the PC.
+    if (draft.text.isEmpty) hideKeyboard();
   }
 
   Future<void> settings() async {
-    await showModalBottomSheet<void>(
+    hideKeyboard();
+    final openVoice = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (context) => StatefulBuilder(
@@ -593,6 +829,17 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.graphic_eq),
+                  title: const Text('豆包语音'),
+                  subtitle: Text(
+                    doubaoEnabled ? '已启用 · 流式识别 2.0' : '当前为离线识别 · 点此配置',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, true),
+                ),
+                const Divider(height: 28),
                 const Text(
                   '指针速度',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
@@ -644,6 +891,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (openVoice == true && mounted) await voiceSettings();
   }
 
   void key(String name) {
@@ -661,181 +909,369 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     setState(() => keyboard = false);
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            widget.device.name,
-            style: const TextStyle(fontSize: 17),
-            overflow: TextOverflow.ellipsis,
+  Future<void> openVoiceSettings() async {
+    try {
+      await platform.invokeMethod<void>('openVoiceSettings');
+    } on PlatformException {
+      showError('请在手机设置中为 LanTouchPad 开启麦克风权限');
+    }
+  }
+
+  Future<void> endVoice(bool cancel) async {
+    if (voiceCaption == null || voiceCanceled) return;
+    if (voiceFinishing && !cancel) return;
+    voiceCanceled = cancel;
+    if (!cancel && mounted) setState(() => voiceFinishing = true);
+    try {
+      await platform.invokeMethod<void>('stopVoiceInput', cancel);
+    } on PlatformException {
+      showError('结束听写失败，请重试');
+    } on MissingPluginException {
+      // No native recognizer on this platform.
+    }
+  }
+
+  Future<void> voiceInput() async {
+    if (voiceCaption != null || !remote.connected) return;
+    voiceCanceled = false;
+    voiceFinishing = false;
+    setState(() => voiceCaption = '正在准备语音输入…');
+    String? text;
+    try {
+      text = await platform.invokeMethod<String>('voiceInput');
+    } on PlatformException catch (error) {
+      if (!mounted || voiceCanceled) return;
+      if (error.code == 'permission_requested') {
+        showError('允许麦克风权限后，请再次按住键盘键说话');
+        return;
+      } else if (error.code == 'voice_microphone_denied') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('请为 LanTouchPad 开启麦克风权限，或使用键盘语音输入'),
+            action: SnackBarAction(label: '去设置', onPressed: openVoiceSettings),
           ),
-          Text(
-            remote.status,
-            style: TextStyle(
-              fontSize: 12,
-              color: remote.connected
-                  ? const Color(0xff087f6c)
-                  : Colors.deepOrange,
+        );
+      } else if (error.code.startsWith('doubao_')) {
+        final message = switch (error.code) {
+          'doubao_auth' => '豆包鉴权失败，请检查 API Key 和小时版开通状态',
+          'doubao_key' => '无法读取豆包密钥，请重新填写',
+          'doubao_quota' => '请检查豆包语音剩余额度或稍后重试',
+          'doubao_timeout' => '等待豆包识别超时，请检查网络后重试',
+          'doubao_empty' => '没有听清，请再次按住说话',
+          'doubao_network' || 'doubao_interrupted' => '豆包连接中断，请检查网络后重试',
+          _ => '豆包识别失败，请稍后重试',
+        };
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            behavior: SnackBarBehavior.floating,
+            margin: EdgeInsets.fromLTRB(12, 8, 12, keyboard ? 8 : 116),
+            action: SnackBarAction(label: '语音设置', onPressed: voiceSettings),
+          ),
+        );
+        return;
+      } else {
+        showError('听写不可用，请点键盘上的麦克风');
+      }
+    } on MissingPluginException {
+      showError('请点键盘上的麦克风进行语音输入');
+    } finally {
+      if (mounted) setState(() => voiceCaption = null);
+    }
+    if (!mounted || voiceCanceled) return;
+    if (text != null && text.trim().isNotEmpty) {
+      final combined = draft.text + text;
+      draft.value = TextEditingValue(
+        text: combined,
+        selection: TextSelection.collapsed(offset: combined.length),
+      );
+    } else if (text != null) {
+      showError('没有听清，请再次按住说话');
+    }
+    setState(() => keyboard = true);
+  }
+
+  void closeEditor() {
+    if (voiceCaption != null) endVoice(true);
+    hideKeyboard();
+  }
+
+  Widget voiceButton({required bool editing}) {
+    final listening = voiceCaption != null;
+    final label = listening
+        ? (voiceFinishing ? '正在整理文字…' : '松手结束')
+        : editing
+        ? '收起 · 按住说话'
+        : doubaoEnabled
+        ? '键盘 · 按住说话（豆包）'
+        : '键盘 · 按住说话';
+    return Tooltip(
+      message: '文字输入',
+      triggerMode: TooltipTriggerMode.manual,
+      child: GestureDetector(
+        onLongPressStart: (_) {
+          HapticFeedback.selectionClick();
+          voiceInput();
+        },
+        onLongPressEnd: (_) => endVoice(false),
+        onLongPressCancel: () {
+          if (!voiceFinishing) endVoice(true);
+        },
+        child: FilledButton.tonal(
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(editing ? 16 : 24),
             ),
+            padding: EdgeInsets.symmetric(horizontal: editing ? 10 : 16),
+            backgroundColor: listening
+                ? const Color(0xff087f6c)
+                : const Color(0xffd8eee8),
+            foregroundColor: listening ? Colors.white : const Color(0xff075f50),
           ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          tooltip: '设置',
-          onPressed: settings,
-          icon: const Icon(Icons.tune),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          physics: constraints.maxHeight < (keyboard ? 360 : 180)
-              ? const ClampingScrollPhysics()
-              : const NeverScrollableScrollPhysics(),
-          child: SizedBox(
-            height: math.max(constraints.maxHeight, keyboard ? 360.0 : 180.0),
-            child: Column(
+          onPressed: () {
+            if (listening) return;
+            if (editing) {
+              hideKeyboard();
+            } else {
+              setState(() => keyboard = true);
+            }
+          },
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: TouchSurface(
-                      remote: remote,
-                      sensitivity: sensitivity,
-                      scrollSpeed: scrollSpeed,
-                      onTouch: hideKeyboard,
-                    ),
+                Icon(
+                  listening
+                      ? Icons.mic
+                      : editing
+                      ? Icons.keyboard_hide
+                      : Icons.keyboard,
+                  size: editing ? 22 : 32,
+                ),
+                SizedBox(width: editing ? 6 : 12),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: editing ? 15 : 19,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: IconButton.filledTonal(
-                      tooltip: '文字输入',
-                      onPressed: () {
-                        if (keyboard) {
-                          hideKeyboard();
-                        } else {
-                          setState(() => keyboard = true);
-                        }
-                      },
-                      icon: Icon(
-                        keyboard ? Icons.keyboard_hide : Icons.keyboard,
-                      ),
-                    ),
-                  ),
-                ),
-                if (keyboard)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: KeyboardInput(
-                                controller: draft,
-                                canSend: remote.connected,
-                                onSend: () => sendText(submit: true),
-                                onKey: key,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton.filled(
-                              tooltip: '发送到电脑',
-                              onPressed: remote.connected && !sending
-                                  ? sendText
-                                  : null,
-                              icon: sending
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.send),
-                            ),
-                          ],
-                        ),
-                        SizedBox(
-                          height: 48,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              IconButton(
-                                tooltip: '退格',
-                                onPressed: remote.connected
-                                    ? () => key('backspace')
-                                    : null,
-                                icon: const Icon(Icons.backspace_outlined),
-                              ),
-                              IconButton(
-                                tooltip: '回车',
-                                onPressed: remote.connected
-                                    ? () => key('enter')
-                                    : null,
-                                icon: const Icon(Icons.keyboard_return),
-                              ),
-                              IconButton(
-                                tooltip: 'Tab',
-                                onPressed: remote.connected
-                                    ? () => key('tab')
-                                    : null,
-                                icon: const Icon(Icons.keyboard_tab),
-                              ),
-                              IconButton(
-                                tooltip: '左',
-                                onPressed: remote.connected
-                                    ? () => key('left')
-                                    : null,
-                                icon: const Icon(Icons.arrow_back),
-                              ),
-                              IconButton(
-                                tooltip: '右',
-                                onPressed: remote.connected
-                                    ? () => key('right')
-                                    : null,
-                                icon: const Icon(Icons.arrow_forward),
-                              ),
-                              IconButton(
-                                tooltip: '上',
-                                onPressed: remote.connected
-                                    ? () => key('up')
-                                    : null,
-                                icon: const Icon(Icons.arrow_upward),
-                              ),
-                              IconButton(
-                                tooltip: '下',
-                                onPressed: remote.connected
-                                    ? () => key('down')
-                                    : null,
-                                icon: const Icon(Icons.arrow_downward),
-                              ),
-                              TextButton(
-                                onPressed: remote.connected
-                                    ? () => key('escape')
-                                    : null,
-                                child: const Text('Esc'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget withVoicePreview(Widget child) => Stack(
+    fit: StackFit.expand,
+    children: [
+      child,
+      if (voiceCaption != null)
+        AbsorbPointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: const Color(0xff27464c),
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  voiceCaption!,
+                  textAlign: TextAlign.center,
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget touchpad() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+    child: LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          Expanded(
+            child: withVoicePreview(
+              TouchSurface(
+                remote: remote,
+                sensitivity: sensitivity,
+                scrollSpeed: scrollSpeed,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: math.min(96.0, constraints.maxHeight * .4),
+            child: voiceButton(editing: false),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget shortcutBar() {
+    const shortcuts = [
+      ('backspace', '退格', Icons.backspace_outlined),
+      ('enter', '回车', Icons.keyboard_return),
+      ('tab', 'Tab', Icons.keyboard_tab),
+      ('left', '左', Icons.arrow_back),
+      ('right', '右', Icons.arrow_forward),
+      ('up', '上', Icons.arrow_upward),
+      ('down', '下', Icons.arrow_downward),
+    ];
+    final enabled = remote.connected && voiceCaption == null;
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final (name, label, icon) in shortcuts)
+            IconButton(
+              tooltip: label,
+              onPressed: enabled ? () => key(name) : null,
+              icon: Icon(icon, size: 21),
+            ),
+          TextButton(
+            onPressed: enabled ? () => key('escape') : null,
+            child: const Text('Esc'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget editor() => LayoutBuilder(
+    builder: (context, constraints) {
+      // Scaffold already subtracts the IME. Only the draft scrolls, so both
+      // actions remain reachable while composing long messages.
+      final compact = constraints.maxHeight < 240;
+      final enabled = remote.connected && !sending && voiceCaption == null;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(16, compact ? 4 : 0, 16, compact ? 4 : 8),
+        child: Column(
+          children: [
+            if (!compact) shortcutBar(),
+            Expanded(
+              child: withVoicePreview(
+                KeyboardInput(
+                  controller: draft,
+                  canSend: remote.connected && voiceCaption == null,
+                  onSend: () => sendText(submit: true),
+                  onKey: key,
+                ),
+              ),
+            ),
+            SizedBox(height: compact ? 6 : 10),
+            SizedBox(
+              height: compact ? 48 : 64,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: draft,
+                      builder: (context, value, _) => FilledButton.tonalIcon(
+                        style: textActionStyle,
+                        onPressed: enabled && value.text.isNotEmpty
+                            ? sendText
+                            : null,
+                        icon: const Icon(Icons.input_rounded),
+                        label: const Text('填入'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: textActionStyle,
+                      onPressed: enabled ? () => sendText(submit: true) : null,
+                      icon: const Icon(Icons.send_rounded),
+                      label: const Text('发送'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !keyboard,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && keyboard) closeEditor();
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        leading: keyboard
+            ? IconButton(
+                tooltip: '返回触控板',
+                onPressed: closeEditor,
+                icon: const Icon(Icons.arrow_back),
+              )
+            : null,
+        titleSpacing: keyboard ? 0 : null,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              keyboard ? '文字输入' : widget.device.name,
+              style: const TextStyle(fontSize: 17),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              keyboard && remote.connected ? widget.device.name : remote.status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: remote.connected
+                    ? const Color(0xff087f6c)
+                    : Colors.deepOrange,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (!keyboard)
+            IconButton(
+              tooltip: '文件与剪贴板',
+              icon: const Icon(Icons.folder_open_rounded),
+              onPressed: remote.connected && voiceCaption == null
+                  ? transfers
+                  : null,
+            ),
+          if (keyboard)
+            SizedBox(
+              width: math.min(164.0, MediaQuery.sizeOf(context).width * .43),
+              height: 48,
+              child: voiceButton(editing: true),
+            ),
+          IconButton(
+            tooltip: '设置',
+            onPressed: voiceCaption == null ? settings : null,
+            icon: const Icon(Icons.tune),
+          ),
+        ],
+      ),
+      body: SafeArea(child: keyboard ? editor() : touchpad()),
     ),
   );
 }
@@ -943,9 +1379,16 @@ class TouchSurface extends StatefulWidget {
   State<TouchSurface> createState() => _TouchSurfaceState();
 }
 
+enum _HoldPhase { none, waiting, ready, rightClicked }
+
 class _TouchSurfaceState extends State<TouchSurface> {
+  static const holdDelay = Duration(milliseconds: 450);
+  static const dragWindow = Duration(milliseconds: 550);
+  static const holdSlop = 8.0;
   final Map<int, Offset> points = {};
   Timer? hold, flush;
+  _HoldPhase holdPhase = _HoldPhase.none;
+  Offset holdOrigin = Offset.zero;
   Offset movement = Offset.zero;
   double scroll = 0, distance = 0;
   bool dragging = false;
@@ -971,7 +1414,7 @@ class _TouchSurfaceState extends State<TouchSurface> {
     if (widget.leftHeld && points.isNotEmpty) {
       externalDrag = true;
       edgeScrolling = false;
-      hold?.cancel();
+      cancelHold();
     }
   }
 
@@ -993,7 +1436,7 @@ class _TouchSurfaceState extends State<TouchSurface> {
   }
 
   void reset() {
-    hold?.cancel();
+    cancelHold();
     points.clear();
     movement = Offset.zero;
     scroll = 0;
@@ -1005,17 +1448,56 @@ class _TouchSurfaceState extends State<TouchSurface> {
     lastTapPosition = null;
   }
 
+  void cancelHold() {
+    hold?.cancel();
+    hold = null;
+    holdPhase = _HoldPhase.none;
+  }
+
+  void beginHold(Offset origin) {
+    holdOrigin = origin;
+    holdPhase = _HoldPhase.waiting;
+    hold = Timer(holdDelay, () {
+      if (!mounted || !widget.remote.connected) return;
+      // No mouse button goes down until the first deliberate drag movement.
+      setState(() => holdPhase = _HoldPhase.ready);
+      HapticFeedback.selectionClick();
+      hold = Timer(dragWindow, () {
+        if (!mounted || !widget.remote.connected) return;
+        rightClick();
+        setState(() {});
+      });
+    });
+  }
+
+  void rightClick() {
+    holdPhase = _HoldPhase.rightClicked;
+    widget.remote.send({'type': 'click', 'button': 'right'});
+    HapticFeedback.mediumImpact();
+  }
+
   void startDrag() {
+    final alreadyVibrated = holdPhase == _HoldPhase.ready;
+    cancelHold();
     flushInput();
     dragging = true;
     widget.remote.send({'type': 'button', 'button': 'left', 'down': true});
-    HapticFeedback.selectionClick();
+    if (!alreadyVibrated) HapticFeedback.selectionClick();
   }
 
   @override
   void dispose() {
     hold?.cancel();
     flush?.cancel();
+    // Another finger can open the editor before the drag finger lifts.
+    if (dragging && widget.remote.connected) {
+      widget.remote.send({
+        'type': 'button',
+        'button': 'left',
+        'down': false,
+        'copy': false,
+      });
+    }
     super.dispose();
   }
 
@@ -1048,21 +1530,14 @@ class _TouchSurfaceState extends State<TouchSurface> {
       if (doubleTap) {
         startDrag();
       } else if (!edgeScrolling && !externalDrag) {
-        hold = Timer(const Duration(milliseconds: 450), () {
-          if (!externalDrag &&
-              points.length == 1 &&
-              distance < 8 &&
-              maxFingers == 1) {
-            startDrag();
-            if (mounted) setState(() {});
-          }
-        });
+        beginHold(event.localPosition);
       }
     }
     points[event.pointer] = event.localPosition;
     if (points.length > maxFingers) maxFingers = points.length;
     if (points.length > 1) {
-      hold?.cancel();
+      if (holdPhase == _HoldPhase.rightClicked) return;
+      cancelHold();
       if (dragging) {
         widget.remote.send({
           'type': 'button',
@@ -1078,11 +1553,23 @@ class _TouchSurfaceState extends State<TouchSurface> {
 
   void move(PointerMoveEvent event) {
     final previous = points[event.pointer];
-    if (previous == null) return;
-    final delta = event.localPosition - previous;
+    if (!mounted || previous == null || holdPhase == _HoldPhase.rightClicked) {
+      return;
+    }
+    var delta = event.localPosition - previous;
     points[event.pointer] = event.localPosition;
+    if (holdPhase == _HoldPhase.waiting || holdPhase == _HoldPhase.ready) {
+      // Measure displacement from touch-down, not cumulative finger jitter.
+      // Replay the full first delta after left-down so selection starts at the cursor.
+      delta = event.localPosition - holdOrigin;
+      if (delta.distance < holdSlop) return;
+      if (holdPhase == _HoldPhase.ready) {
+        startDrag();
+      } else {
+        cancelHold();
+      }
+    }
     distance += delta.distance;
-    if (distance >= 8) hold?.cancel();
     if (edgeScrolling) {
       scroll += delta.dy * 1.2 * widget.scrollSpeed;
     } else if (points.length == 1 && maxFingers == 1) {
@@ -1094,12 +1581,19 @@ class _TouchSurfaceState extends State<TouchSurface> {
   }
 
   void up(PointerEvent event, {bool cancel = false}) {
-    if (!points.containsKey(event.pointer)) return;
-    hold?.cancel();
+    if (!mounted || !points.containsKey(event.pointer)) return;
     points.remove(event.pointer);
     if (points.isEmpty) {
       flushInput();
-      if (dragging) {
+      if (holdPhase == _HoldPhase.ready ||
+          holdPhase == _HoldPhase.rightClicked) {
+        // Releasing during the decision window also counts as a stationary hold.
+        if (holdPhase == _HoldPhase.ready &&
+            !cancel &&
+            widget.remote.connected) {
+          rightClick();
+        }
+      } else if (dragging) {
         widget.remote.send({
           'type': 'button',
           'button': 'left',
@@ -1110,7 +1604,7 @@ class _TouchSurfaceState extends State<TouchSurface> {
           !edgeScrolling &&
           !cancel &&
           maxFingers <= 2 &&
-          distance < 10 &&
+          distance < (maxFingers == 1 ? holdSlop : 10) &&
           event.timeStamp - started < const Duration(milliseconds: 400)) {
         widget.remote.send({
           'type': 'click',
@@ -1121,6 +1615,7 @@ class _TouchSurfaceState extends State<TouchSurface> {
           lastTapPosition = event.localPosition;
         }
       }
+      cancelHold();
       dragging = false;
       externalDrag = false;
       edgeScrolling = false;
@@ -1168,6 +1663,26 @@ class _TouchSurfaceState extends State<TouchSurface> {
                   dragging || widget.leftHeld,
                 ),
               ),
+              if (holdPhase == _HoldPhase.ready ||
+                  holdPhase == _HoldPhase.rightClicked)
+                Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xff27464c),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Text(
+                        holdPhase == _HoldPhase.ready ? '移动拖选 · 不动右键' : '已点击右键',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
               if (!widget.remote.connected)
                 const Center(
                   child: Icon(

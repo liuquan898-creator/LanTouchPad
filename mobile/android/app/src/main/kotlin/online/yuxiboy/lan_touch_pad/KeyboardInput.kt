@@ -4,9 +4,9 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
-import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -43,20 +43,23 @@ private class KeyboardInputView(context: Context, id: Int, args: Map<*, *>?, mes
 
     init {
         val density = context.resources.displayMetrics.density
-        editor.textSize = 16f
+        editor.textSize = 18f
+        editor.gravity = Gravity.TOP or Gravity.START
+        editor.setLineSpacing(3 * density, 1.05f)
+        editor.isVerticalScrollBarEnabled = true
         editor.hint = "输入文字"
         editor.setTextColor(Color.rgb(32, 59, 67))
         editor.setHintTextColor(Color.rgb(100, 119, 128))
-        editor.setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
+        val inset = (16 * density).toInt()
+        editor.setPadding(inset, inset, inset, inset)
         editor.background = GradientDrawable().apply {
-            setColor(Color.TRANSPARENT)
-            cornerRadius = 8 * density
-            setStroke(density.toInt().coerceAtLeast(1), Color.rgb(113, 132, 138))
+            setColor(Color.WHITE)
+            cornerRadius = 16 * density
+            setStroke(density.toInt().coerceAtLeast(1), Color.rgb(158, 187, 181))
         }
         editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        editor.imeOptions = EditorInfo.IME_ACTION_SEND
-        editor.maxLines = 3
-        editor.filters = arrayOf(InputFilter.LengthFilter(4000))
+        editor.imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        editor.maxLines = Int.MAX_VALUE
         editor.setText(args?.get("text") as? String ?: "")
         editor.setSelection(editor.length())
         editor.addTextChangedListener(object : TextWatcher {
